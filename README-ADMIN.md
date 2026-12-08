@@ -16,7 +16,9 @@ On the Spark plan, Firebase Cloud Functions cannot be deployed, and new projects
 | `script.js` | About 40 lines: `api()` prefers `window.GD_API`; `placeOrder()` and `settle()` use it when Firebase is on; the open product page refreshes live when stock or price changes. Markup, styling and the gateway screens are untouched. |
 | `style.css`, `fixture-api.js`, `images/` | Not changed. The sample data stays as a fallback while `firebase-config.js` is empty. |
 
-New: `firebase-config.js`, `firebase-api.js`, `gd-defaults.js`, `admin/` (the dashboard), `database.rules.json`, `firebase.json`, `.firebaserc`, `.nojekyll`.
+New: `firebase-config.js`, `firebase-api.js`, `gd-defaults.js`, `account.js` and `account.css` (customer accounts), `admin/` (the dashboard), `database.rules.json`, `firebase.json`, `.firebaserc`, `.nojekyll`.
+
+`index.html` also gains an account icon in the header (shown only when Firebase is connected), and `script.js` gains the sign-in and account routes, checkout prefill, and a richer order page.
 
 ## One-time setup (about 30 minutes, all in a browser)
 
@@ -54,6 +56,27 @@ Sign in at `/admin/`, open **Settings**, and enter the WhatsApp number, exchange
 ### 7. Check the rules (5 minutes, recommended)
 In **Realtime Database > Rules > Rules Playground**, with "Authenticated" off, simulate: a **read** of `/orders` (must be denied), a **read** of `/catalog/products` (allowed), and a **write** of `/inventory/anything/s20` with a number higher than the current stock (denied). Then place a test order on the store (use the test payment option) and confirm it appears under Orders in the admin and the stock goes down.
 
+## Customer accounts
+
+Customers can create an account (name, email, password), sign in, reset a forgotten password, and sign out. **Guest checkout still works.** Signed-in customers get:
+- an account page with **order history** (status, payment, courier and tracking link when you add them in the admin);
+- **saved details** (name, mobile, delivery address) that fill in checkout, with a "save these details" tick-box;
+- orders linked to their account, so they can open an order from any device;
+- an email-verification message when they sign up, and a **Delete my account** option (their orders are kept for your records).
+
+Setup: nothing new in the Firebase console beyond what you already did (Email/Password sign-in and your `github.io` authorized domain). Do this:
+1. **Re-publish the rules**: Realtime Database > Rules > paste the new `database.rules.json` > Publish. (It now includes `users`, customer-readable orders, and `adminNotes`.)
+2. Optional: **Authentication > Templates** to set the sender name and edit the verification and password-reset emails, and pick the language.
+3. Run the 5-minute rules check again (below), plus: signed in as a customer, you should be able to read your own order but not anyone else's.
+
+How it stays private:
+- A customer account has **no admin power**. Admins are only the accounts listed under `admins` in the database, which you edit in the console.
+- A customer can read only orders whose `uid` is their own, and only their own profile. Guest orders stay unreadable by the public.
+- Your private order notes now live in `adminNotes`, never inside the customer-readable order.
+- Profile data (name, mobile, address) is in `users/<uid>`; admins read customer details from the order itself.
+
+Not included (can be added): "Sign in with Google", wishlist, several saved addresses.
+
 ## Adding an outfit
 Products > Add product. Fill in the name, gender, category, occasions, price (and optionally a discounted price), fabric and care. Add photographs (the first is the cover). Enter stock for each size, then **Publish** (or **Save draft**). Open product pages update their size buttons and prices live; list pages show changes next time they are opened. Only sizes you change are saved, so a sale made while the page is open is not overwritten.
 
@@ -81,5 +104,6 @@ Recommended hardening (all free):
 
 ## Before you go live
 - The checkout is still the **test gateway**; Test mode in Settings controls it.
-- Orders and customer details are now stored in your Firebase database, and photographs come from Cloudinary and scripts from Google. The privacy policy and terms pages currently describe a no-server demo and need updating and a lawyer's review.
+- Orders, customer accounts (name, email, mobile, address) and sign-in are now stored in your Firebase database and Firebase Authentication, photographs come from Cloudinary, and scripts from Google. The privacy policy and terms pages currently describe a no-server demo and need updating (including how people can delete their account) and a lawyer's review.
+- Anyone can create a customer account, so spam sign-ups are possible. They cannot do any harm, and App Check (above) reduces them.
 - The dashboard loads all orders; for thousands of orders it should move to paged queries.

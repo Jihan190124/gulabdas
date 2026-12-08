@@ -56,6 +56,7 @@ const setMeta = (title, desc) => {
 const loading = () => { view.innerHTML = '<div class="container-xl py-5" aria-busy="true"><div class="sk sk-h"></div><div class="row g-3 mt-3">' + '<div class="col-6 col-md-4 col-lg-3"><div class="sk sk-img"></div></div>'.repeat(4) + '</div></div>'; };
 const empty = (t, d) => `<div class="state"><h1 class="h2">${t}</h1><p>${d}</p><a class="btn btn-ghost" href="#/shop" data-link>Browse all pieces</a></div>`;
 const fail = retry => { view.innerHTML = '<div class="state"><h1 class="h2">This page didn\u2019t load</h1><p>Check your connection, then try again.</p><button class="btn btn-gd" id="retry">Try again</button></div>'; $('#retry').onclick = retry; };
+const accountOff = () => ({ title: 'Account', node: el(empty('Accounts are not switched on yet', 'Sign in is available once the live store is connected.')) });
 const routes = [
   [/^\/$/, () => home()],
   [/^\/shop\/?$/, () => shop({})],
@@ -66,6 +67,8 @@ const routes = [
   [/^\/checkout\/?$/, () => checkout()],
   [/^\/order\/([\w-]+)\/?$/, m => orderPage(m[1])],
   [/^\/orders\/?$/, () => ordersPage()],
+  [/^\/login\/?$/, () => window.GD_ACCOUNT ? GD_ACCOUNT.loginView() : accountOff()],
+  [/^\/account\/?$/, () => window.GD_ACCOUNT ? GD_ACCOUNT.accountView() : accountOff()],
   [/^\/legal\/([\w-]+)\/?$/, m => legal(m[1])]
 ];
 let navId = 0, live = null;   // live: refreshes the open product page when an administrator changes price or stock
@@ -77,7 +80,7 @@ async function render() {
   const hit = routes.map(([re, fn]) => [re.exec(path), fn]).find(([m]) => m);
   let res;
   try { res = hit ? await hit[1](hit[0]) : { title: 'Page not found', node: el(empty('Page not found', 'The page you were looking for doesn\u2019t exist.')) }; }
-  catch (e) { if (id === navId) fail(render); return; }
+  catch (e) { console.error(e); if (id === navId) fail(render); return; }
   if (id !== navId) return;
   setMeta(res.title, res.desc);
   view.replaceChildren(res.node);
@@ -221,9 +224,11 @@ async function checkout() {
   S.cart = S.cart.filter(l => S.items[l.id] && stockOf(S.items[l.id], l.size) >= l.qty); saveCart();
   if (!S.cart.length) return { title: 'Checkout', node: el(empty('Those items just sold out', 'Please choose something else.')) };
   const c = S.country, t = totals(S.cart), pend = k => S.cfg[k]?.[c] == null;
-  const f = (id, label, attrs = '') => `<label class="flabel" for="co-${id}">${label}</label><input class="form-control" id="co-${id}" name="${id}" required ${attrs}>`;
+  const acct = window.GD_ACCOUNT ? await GD_ACCOUNT.checkoutDefaults(c).catch(() => null) : null;   // signed-in customers: saved details
+  const f = (id, label, attrs = '') => `<label class="flabel" for="co-${id}">${label}</label><input class="form-control" id="co-${id}" name="${id}" value="${esc(acct?.[id] || '')}" required ${attrs}>`;
   const node = el(`<div class="container-xl py-4 py-lg-5"><h1>Checkout</h1>
   <p class="testbar"><strong>Test mode.</strong> Payments on this site are simulated: no money moves and no card or bank details are collected.</p>
+  ${window.GD_ACCOUNT && !acct ? '<p class="small">Have an account? <a href="#/login?next=checkout" data-link>Sign in</a> to fill this in for you and track your order.</p>' : ''}
   <form id="co" class="row g-4" novalidate>
     <div class="col-lg-7"><h2 class="h4">Your details</h2>
       ${f('name', 'Full name', 'autocomplete="name"')}${f('email', 'Email', 'type="email" autocomplete="email"')}${f('mobile', 'Mobile number', 'type="tel" autocomplete="tel" inputmode="tel"')}
@@ -240,6 +245,7 @@ async function checkout() {
       <p class="small muted">You would be charged <strong>${fmt(t.cur, t.charge)}</strong> (test). Prices are converted from INR at the store\u2019s configured rate. Anything marked \u201cto be confirmed\u201d is not included yet; our team confirms it before any live payment.</p>
       <div class="form-check"><input class="form-check-input" type="checkbox" id="co-terms" name="terms" required><label class="form-check-label small" for="co-terms">I agree to the <a href="#/legal/terms" target="_blank" rel="noopener">terms and conditions</a>, <a href="#/legal/privacy" target="_blank" rel="noopener">privacy policy</a> and <a href="#/legal/returns" target="_blank" rel="noopener">returns policy</a>.</label></div>
       <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="co-test" name="test" required><label class="form-check-label small" for="co-test">I understand this is a test payment and nothing will be charged.</label></div>
+      ${acct ? `<div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="co-save" name="save"${acct.hasAddress ? '' : ' checked'}><label class="form-check-label small" for="co-save">Save these details to my account</label></div>` : ''}
       <div id="co-err" class="small mt-3" role="alert" tabindex="-1"></div>
       <button class="btn btn-gd w-100 mt-3">Place order and pay (test)</button></div></div></form></div>`);
   return { title: 'Checkout', desc: 'Checkout (test mode) at GULABDAS.', node };
@@ -274,6 +280,7 @@ async function placeOrder(form) {
       address: { line: o.address.line, city: o.address.city, state: o.address.state, postal: o.address.postal },
       items: S.cart.map(l => ({ id: l.id, size: l.size, qty: l.qty })) }) });
     saveOrder(r.order); gateway(r.order);
+    if (d.save && window.GD_ACCOUNT) GD_ACCOUNT.saveFromCheckout(v, c);
   } catch (e) { box.textContent = e.message || 'We couldn\u2019t place your order. Please try again.'; box.focus(); }
   btn.disabled = false;
 }
@@ -306,13 +313,14 @@ async function settle(o, status) {
 }
 
 async function orderPage(id) {
-  const o = orders().find(x => x.id === id);
+  let o = orders().find(x => x.id === id);
+  if (window.GD_AUTH) { await GD_AUTH.ready; if (GD_AUTH.user) { const s = await GD_AUTH.order(id); if (s) o = s; } }   // signed in: the account's own copy, with the latest status and tracking
   if (!o) return { title: 'Order not found', node: el(empty('Order not found', 'Test orders are stored only in the browser that placed them.')) };
   const ps = o.payment.status, m = n => fmt(o.totals.cur, Math.round(n * o.totals.fx));
   const head = { paid: 'Thank you, your test order is confirmed', pending: 'Your test payment is pending', failed: 'Your test payment did not go through', unpaid: 'Payment not completed' }[ps];
   const node = el(`<div class="container-xl measure-l py-4 py-lg-5"><p class="testbar"><strong>Test mode.</strong> This is a simulated order. Nothing was charged and no email was sent.</p>
   <h1>${head}</h1>${o.note ? `<p class="testbar">${esc(o.note)}</p>` : ''}
-  <dl class="co-tot"><dt>Order number</dt><dd>${esc(o.id)}</dd><dt>Payment status</dt><dd><strong>${{ unpaid: 'Not paid', pending: 'Pending', paid: 'Paid (test)', failed: 'Failed' }[ps]}</strong></dd><dt>Order status</dt><dd><strong>${o.status === 'confirmed' ? 'Confirmed' : 'Not confirmed yet'}</strong></dd></dl>
+  <dl class="co-tot"><dt>Order number</dt><dd>${esc(o.id)}</dd><dt>Payment status</dt><dd><strong>${{ unpaid: 'Not paid', pending: 'Pending', paid: 'Paid (test)', failed: 'Failed' }[ps]}</strong></dd><dt>Order status</dt><dd><strong>${{ confirmed: 'Confirmed', processing: 'Being prepared', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' }[o.status] || 'Not confirmed yet'}</strong></dd>${o.shipping && (o.shipping.carrier || o.shipping.trackingNumber) ? `<dt>Courier</dt><dd>${esc(o.shipping.carrier || '')}</dd><dt>Tracking</dt><dd>${o.shipping.trackingUrl ? `<a href="${esc(o.shipping.trackingUrl)}" target="_blank" rel="noopener">${esc(o.shipping.trackingNumber || 'Track your parcel')}</a>` : esc(o.shipping.trackingNumber || '')}</dd>` : ''}</dl>
   <table class="otbl"><tbody>${o.items.map(i => `<tr><td>${esc(i.name)}<br><small class="muted">Size ${i.size}, qty ${i.qty}</small></td><td>${m(i.unit * i.qty)}</td></tr>`).join('')}
   <tr><td>Subtotal</td><td>${m(o.totals.sub)}</td></tr><tr><td>Shipping</td><td>${o.shippingPending ? 'To be confirmed' : m(o.totals.ship)}</td></tr><tr><td>Tax</td><td>${o.taxPending ? 'To be confirmed' : m(o.totals.tax)}</td></tr>
   <tr><td><strong>Total (${o.totals.cur}, test)</strong></td><td><strong>${fmt(o.totals.cur, o.totals.charge)}</strong></td></tr></tbody></table>
@@ -464,5 +472,7 @@ async function boot() {
   sel.onchange = () => { S.country = sel.value; store.set('gd_country', S.country); render(); if ($('#cart').classList.contains('show')) renderCart(); };
   render();
 }
+/* the few helpers the optional account module (account.js) needs */
+window.GD_APP = { el, $, esc, toast, fmt, here, render, COUNTRY, POSTAL, S };
 boot();
 })();

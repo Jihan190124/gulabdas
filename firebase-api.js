@@ -81,6 +81,59 @@ const taxonomy = () => {
     collections: [...cols].sort(byOrder).map(c => ({ name: c.name, slug: c.slug })) };
 };
 
+/* ---------- customer accounts (Firebase Authentication; guests can still check out) ---------- */
+const auth = firebase.auth();
+const AUTH_ERRORS = {
+  'auth/email-already-in-use': 'An account with that email already exists. Try signing in instead.', 'auth/invalid-email': 'Enter a valid email address.',
+  'auth/weak-password': 'Choose a longer password (at least 8 characters).', 'auth/invalid-credential': 'That email and password do not match.',
+  'auth/wrong-password': 'That email and password do not match.', 'auth/user-not-found': 'That email and password do not match.',
+  'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.', 'auth/network-request-failed': 'No connection. Check your internet and try again.',
+  'auth/user-disabled': 'This account has been disabled.', 'auth/requires-recent-login': 'Please sign in again, then retry.', 'auth/popup-closed-by-user': 'Sign in was cancelled.'
+};
+const authErr = e => new Error(AUTH_ERRORS[e && e.code] || (e && e.code === 'PERMISSION_DENIED' ? 'That could not be saved. Please sign in again.' : 'Something went wrong. Please try again.'));
+const me = u => u ? { uid: u.uid, email: u.email || '', name: u.displayName || '', verified: !!u.emailVerified } : null;
+let authReady; const readyP = new Promise(r => { authReady = r; });
+const changedAuth = () => window.dispatchEvent(new CustomEvent('gd:auth'));
+const cleanProfile = p => JSON.parse(JSON.stringify({ name: String(p.name || '').trim(), phone: String(p.phone || '').trim(), updatedAt: Date.now(),
+  ...(p.address && p.address.line ? { address: { line: p.address.line, city: p.address.city, state: p.address.state, postal: p.address.postal, countryCode: p.address.countryCode } } : {}) }));
+const normOrder = o => o && { ...o, items: list(o.items), heldStock: list(o.heldStock) };   // Realtime Database can hand lists back as objects
+const GD_AUTH = window.GD_AUTH = {
+  user: null, ready: readyP,
+  async signUp(name, email, password) {
+    try {
+      const c = await auth.createUserWithEmailAndPassword(email, password);
+      await c.user.updateProfile({ displayName: name });
+      await db.ref('users/' + c.user.uid).set({ name, createdAt: Date.now() }).catch(() => {});
+      c.user.sendEmailVerification().catch(() => {});
+      GD_AUTH.user = me(auth.currentUser); changedAuth();
+    } catch (e) { throw authErr(e); }
+  },
+  async signIn(email, password) { try { await auth.signInWithEmailAndPassword(email, password); } catch (e) { throw authErr(e); } },
+  async signOut() { await auth.signOut(); },
+  async reset(email) { try { await auth.sendPasswordResetEmail(email); } catch (e) { if (e && e.code === 'auth/invalid-email') throw authErr(e); } },   // same answer whether or not the account exists
+  async resendVerification() { try { await auth.currentUser.sendEmailVerification(); } catch (e) { throw authErr(e); } },
+  async profile() { const u = auth.currentUser; if (!u) return {}; return (await db.ref('users/' + u.uid).once('value')).val() || {}; },
+  async saveProfile(p) {
+    const u = auth.currentUser; if (!u) throw new Error('Please sign in first.');
+    try { const c = cleanProfile(p); await db.ref('users/' + u.uid).update({ ...c, address: c.address || null }); if (c.name && c.name !== u.displayName) { await u.updateProfile({ displayName: c.name }); GD_AUTH.user = me(auth.currentUser); changedAuth(); } }
+    catch (e) { throw authErr(e); }
+  },
+  async orders() {                                          // rules allow reading only orders whose uid is yours
+    const u = auth.currentUser; if (!u) return [];
+    const v = (await db.ref('orders').orderByChild('uid').equalTo(u.uid).once('value')).val() || {};
+    return Object.values(v).map(normOrder).sort((a, b) => b.at - a.at);
+  },
+  async order(id) { const u = auth.currentUser; if (!u) return null; try { return normOrder((await db.ref('orders/' + id).once('value')).val() || null); } catch { return null; } },
+  async deleteAccount(password) {
+    const u = auth.currentUser; if (!u) throw new Error('Please sign in first.');
+    try {
+      await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, password));
+      await db.ref('users/' + u.uid).remove(); await u.delete();
+    } catch (e) { throw authErr(e); }
+  }
+};
+auth.onAuthStateChanged(u => { GD_AUTH.user = me(u); authReady(); changedAuth(); });
+
 /* ---------- orders and test payments (browser-side, constrained by the database rules) ---------- */
 const MARKETS = { IN: { cur: 'INR', name: 'India' }, US: { cur: 'USD', name: 'United States' }, CA: { cur: 'CAD', name: 'Canada' } };
 const rand = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
@@ -102,7 +155,9 @@ async function createOrder(d) {
   });
   const cc = d.country, sub = items.reduce((a, l) => a + l.unit * l.qty, 0), shipV = cfg.shipping?.[cc], taxV = cfg.taxPercent?.[cc];
   const ship = shipV ?? 0, tax = Math.round((sub + ship) * (taxV ?? 0) / 100), total = sub + ship + tax, fx = cfg.rates?.[m.cur] ?? 1;
+  await readyP; const signedIn = auth.currentUser;
   const order = JSON.parse(JSON.stringify({
+    ...(signedIn ? { uid: signedIn.uid } : {}),                 // links the order to the customer's account; guests simply have none
     id: 'GD-' + rand(10), at: Date.now(), status: 'pending_payment',
     customer: { name: d.customer.name, email: d.customer.email, mobile: d.customer.mobile },
     address: { line: d.address.line, city: d.address.city, state: d.address.state, postal: d.address.postal, country: m.name },

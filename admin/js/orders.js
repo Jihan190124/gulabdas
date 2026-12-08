@@ -12,7 +12,7 @@ async function returnStock(o) {
 }
 
 /* Replaces the Cloud Function of a paid plan: the same checks, run from the admin's browser (the rules only let admins do this). */
-async function updateOrder(o, { status, shipping, adminNote }) {
+async function updateOrder(o, { status, shipping, adminNote }) {   // the internal note is saved apart from the order, because customers can read their own orders
   if (!STATUSES.includes(status)) throw new Error('Unknown order status.');
   const url = (shipping.trackingUrl || '').trim();
   if (url && !/^https:\/\/\S{1,290}$/.test(url)) throw new Error('The tracking link must start with https://');
@@ -26,7 +26,8 @@ async function updateOrder(o, { status, shipping, adminNote }) {
   }
   const sh = { ...(o.shipping || {}), carrier: (shipping.carrier || '').trim(), trackingNumber: (shipping.trackingNumber || '').trim(), trackingUrl: url };
   if (status === 'shipped' && !sh.shippedAt) sh.shippedAt = Date.now();
-  await ref.update({ status, shipping: sh, adminNote: (adminNote || '').trim() || null });
+  await ref.update({ status, shipping: sh });
+  await db.ref(`adminNotes/${o.id}`).set((adminNote || '').trim() || null);
 }
 
 export function ordersList(main) {
@@ -55,7 +56,7 @@ export function ordersList(main) {
 export function orderDetail(main, ctx, id) {
   main.innerHTML = '<div id="od" aria-busy="true"></div>';
   const box = $('#od', main); let editing = false;
-  return live({ order: `orders/${id}` }, ({ order: o }) => {
+  return live({ order: `orders/${id}`, note: `adminNotes/${id}` }, ({ order: o, note }) => {
     box.removeAttribute('aria-busy');
     if (!o) { box.innerHTML = `<div class="state sm"><h1 class="page-title">Order not found</h1><p><a class="link-gd" href="#/orders">Back to orders</a></p></div>`; return; }
     if (editing) return;                                   // do not wipe what the administrator is typing; the next save refreshes everything
@@ -71,7 +72,7 @@ export function orderDetail(main, ctx, id) {
         <section class="panel"><h2>Items</h2><table class="tbl"><tbody>${(o.items || []).map(i => `<tr><td><a href="#/products/${esc(i.id)}">${esc(i.name)}</a><br><small class="muted">Size ${i.size}, quantity ${i.qty}, ${rupees(i.unit)} each</small></td><td class="r">${line(i.unit * i.qty)}</td></tr>`).join('')}
           <tr><td>Subtotal</td><td class="r">${line(o.totals?.sub)}</td></tr><tr><td>Shipping</td><td class="r">${o.shippingPending ? 'To be confirmed' : line(o.totals?.ship)}</td></tr><tr><td>Tax</td><td class="r">${o.taxPending ? 'To be confirmed' : line(o.totals?.tax)}</td></tr>
           <tr><td><b>Total charged (${esc(cur)})</b></td><td class="r"><b>${money(cur, o.totals?.charge)}</b></td></tr></tbody></table></section>
-        <section class="panel"><h2>Customer and delivery</h2><dl class="kv"><dt>Name</dt><dd>${esc(o.customer?.name)}</dd><dt>Email</dt><dd><a href="mailto:${esc(o.customer?.email)}">${esc(o.customer?.email)}</a></dd><dt>Mobile</dt><dd><a href="tel:${esc(o.customer?.mobile)}">${esc(o.customer?.mobile)}</a></dd><dt>Delivery</dt><dd>${esc(ship)}</dd></dl></section>
+        <section class="panel"><h2>Customer and delivery</h2><dl class="kv"><dt>Name</dt><dd>${esc(o.customer?.name)}</dd><dt>Email</dt><dd><a href="mailto:${esc(o.customer?.email)}">${esc(o.customer?.email)}</a></dd><dt>Account</dt><dd>${o.uid ? 'Signed-in customer' : 'Guest checkout'}</dd><dt>Mobile</dt><dd><a href="tel:${esc(o.customer?.mobile)}">${esc(o.customer?.mobile)}</a></dd><dt>Delivery</dt><dd>${esc(ship)}</dd></dl></section>
         <section class="panel"><h2>Payment</h2><dl class="kv"><dt>Status</dt><dd>${badge(PAYMENT_STATUS[o.payment?.status] || [o.payment?.status, 'mute'])}</dd><dt>Provider</dt><dd>${o.payment?.provider === 'mock' ? 'Test gateway (simulated)' : esc(o.payment?.provider)}</dd>${o.payment?.ref ? `<dt>Reference</dt><dd>${esc(o.payment.ref)}</dd>` : ''}${o.payment?.at ? `<dt>Updated</dt><dd>${esc(when(o.payment.at))}</dd>` : ''}<dt>Stock</dt><dd>${o.stockDeducted ? 'Deducted' : cancelled ? 'Returned to stock' : 'Not deducted yet'}</dd></dl>
           ${(cancelled && o.stockDeducted) || (o.heldStock && !paid) ? `<p class="err mt-3" style="display:block">${cancelled && o.stockDeducted ? 'This order is cancelled but its stock has not been returned yet.' : 'A payment failed part-way and is still holding stock: ' + list(o.heldStock).map(h => `${esc(h.name)} (size ${h.size} x ${h.qty})`).join(', ') + '.'} <button type="button" class="link-gd" id="o-return">Return the stock now</button></p>` : ''}
           ${Math.round(o.totals?.sub || 0) !== list(o.items).reduce((a, i) => a + i.unit * i.qty, 0) ? '<p class="err mt-3" style="display:block">The subtotal saved with this order does not match its items. Check it before shipping.</p>' : ''}</section>
@@ -83,7 +84,7 @@ export function orderDetail(main, ctx, id) {
         <label class="flabel" for="o-trk">Tracking number</label><input id="o-trk" class="form-control" maxlength="80" value="${esc(sh.trackingNumber)}"${cancelled ? ' disabled' : ''}>
         <label class="flabel" for="o-url">Tracking link</label><input id="o-url" class="form-control" type="url" maxlength="300" placeholder="https://" value="${esc(sh.trackingUrl)}"${cancelled ? ' disabled' : ''}>
         ${sh.shippedAt ? `<p class="hint">Marked shipped ${esc(when(sh.shippedAt))}</p>` : ''}
-        <label class="flabel" for="o-note">Internal note (never shown to the customer)</label><textarea id="o-note" class="form-control" rows="3" maxlength="1000"${cancelled ? ' disabled' : ''}>${esc(o.adminNote)}</textarea>
+        <label class="flabel" for="o-note">Internal note (never shown to the customer)</label><textarea id="o-note" class="form-control" rows="3" maxlength="1000"${cancelled ? ' disabled' : ''}>${esc(note)}</textarea>
         <p class="hint">Cancelling puts the stock back on sale. Refunds are handled outside this page.</p>
         ${cancelled ? '<p class="mt-3 mb-0">This order is cancelled and can no longer be changed.</p>' : '<button class="btn btn-gd mt-3" id="o-save" type="submit">Save changes</button>'}</form>
     </div>`;

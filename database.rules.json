@@ -194,9 +194,10 @@
       }
     },
     "orders": {
-      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true || (auth != null && query.orderByChild === 'uid' && query.equalTo === auth.uid)",
       ".indexOn": [
-        "at"
+        "at",
+        "uid"
       ],
       "$id": {
         ".write": "auth != null && root.child('admins').child(auth.uid).val() === true || (!data.exists() && newData.exists())",
@@ -372,11 +373,12 @@
             ".validate": false
           }
         },
-        "adminNote": {
-          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 1000"
-        },
         "$other": {
           ".validate": false
+        },
+        ".read": "auth != null && root.child('admins').child(auth.uid).val() === true || (auth != null && data.child('uid').val() === auth.uid)",
+        "uid": {
+          ".validate": "auth != null && newData.val() === auth.uid"
         }
       }
     },
@@ -396,6 +398,55 @@
         },
         "by": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "adminNotes": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      "$id": {
+        ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 1000"
+      }
+    },
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['name'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100"
+        },
+        "phone": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 25"
+        },
+        "address": {
+          "line": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+          },
+          "city": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+          },
+          "state": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+          },
+          "postal": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 12"
+          },
+          "countryCode": {
+            ".validate": "newData.val() === 'IN' || newData.val() === 'US' || newData.val() === 'CA'"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber()"
         },
         "$other": {
           ".validate": false
