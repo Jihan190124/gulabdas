@@ -458,10 +458,24 @@ $('#sizeguide').addEventListener('show.bs.modal', async () => {
 function footer() {
   const c = S.cfg, st = c.store || {};
   $('#footer').innerHTML = `<div class="container-xl"><div class="row g-4"><div class="col-lg-3"><p class="brand mb-2">GULABDAS</p><p class="muted">Heritage Indian ethnic wear for children, from Ahmedabad.</p></div>
-  <div class="col-6 col-lg-2"><h2>Shop</h2><ul class="flist"><li><a href="#/boys" data-link>Boys</a></li><li><a href="#/girls" data-link>Girls</a></li><li><a href="#/shop?flag=new" data-link>New arrivals</a></li><li><a href="#/shop?flag=best" data-link>Bestsellers</a></li><li><a href="#/our-story" data-link>Our story</a></li></ul></div>
-  <div class="col-6 col-lg-3"><h2>Visit and contact</h2><address>${st.address ? esc(st.address) : 'Store address to be added'}${st.phone ? `<br>${esc(st.phone)}` : ''}${st.email ? `<br><a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}</address></div>
-  <div class="col-6 col-lg-2"><h2>Connect</h2><ul class="flist"><li><a href="#" data-wa>WhatsApp</a></li>${Object.entries(c.social || {}).filter(([, u]) => /^https?:\/\//.test(u)).map(([k, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(k[0].toUpperCase() + k.slice(1))}</a></li>`).join('')}</ul></div><div class="col-6 col-lg-2"><h2>Legal</h2><ul class="flist">${LEGAL_DOCS.map(([k, t]) => `<li><a href="#/legal/${k}" data-link>${t}</a></li>`).join('')}<li><a href="#/orders" data-link>Your test orders</a></li></ul></div></div>
+  <div class="col-12 col-md-6 col-lg-2"><details class="fcol"><summary><h2>Shop</h2></summary><ul class="flist"><li><a href="#/boys" data-link>Boys</a></li><li><a href="#/girls" data-link>Girls</a></li><li><a href="#/shop?flag=new" data-link>New arrivals</a></li><li><a href="#/shop?flag=best" data-link>Bestsellers</a></li><li><a href="#/our-story" data-link>Our story</a></li></ul></details></div>
+  <div class="col-12 col-md-6 col-lg-3"><details class="fcol"><summary><h2>Visit and contact</h2></summary><address>${st.address ? esc(st.address) : 'Store address to be added'}${st.phone ? `<br>${esc(st.phone)}` : ''}${st.email ? `<br><a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}</address></details></div>
+  <div class="col-12 col-md-6 col-lg-2"><details class="fcol"><summary><h2>Connect</h2></summary><ul class="flist"><li><a href="#" data-wa>WhatsApp</a></li>${Object.entries(c.social || {}).filter(([, u]) => /^https?:\/\//.test(u)).map(([k, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(k[0].toUpperCase() + k.slice(1))}</a></li>`).join('')}</ul></details></div><div class="col-12 col-md-6 col-lg-2"><details class="fcol"><summary><h2>Legal</h2></summary><ul class="flist">${LEGAL_DOCS.map(([k, t]) => `<li><a href="#/legal/${k}" data-link>${t}</a></li>`).join('')}<li><a href="#/orders" data-link>Your test orders</a></li></ul></details></div></div>
   <p class="legal">\u00a9 ${new Date().getFullYear()} GULABDAS. All rights reserved. Payments on this site are in test mode.</p></div>`;
+  wireFooter();
+}
+/* Phones: the four link groups are collapsed accordions. Tablet and desktop: always open, headings are plain text. */
+const footerMQ = matchMedia('(max-width: 767.98px)');
+let footerWired = false;
+function wireFooter() {
+  const sync = () => $$('#footer .fcol').forEach(d => { d.open = !footerMQ.matches; $('summary', d).tabIndex = footerMQ.matches ? 0 : -1; });
+  sync();
+  if (footerWired) return; footerWired = true;
+  footerMQ.addEventListener('change', sync);
+  $('#footer').addEventListener('click', e => {
+    const sum = e.target.closest('summary'); if (sum && !footerMQ.matches) { e.preventDefault(); return; }       // no toggling on desktop
+    const link = e.target.closest('a'); if (link && footerMQ.matches) { const d = link.closest('details'); if (d) d.open = false; }   // tidy up after following a link
+  });
 }
 async function boot() {
   try { [S.cfg, S.tax] = await Promise.all([api('/settings'), api('/taxonomy')]); }
